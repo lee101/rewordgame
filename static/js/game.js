@@ -11,6 +11,9 @@ var rewordgame = (function () {
     self.Game = function (level) {
         var gameState = {};
         gameState.hintsUsed = 0;
+        gameState.swaps = 0;
+        gameState.t0 = Date.now();
+        gameState.rows = [];
         APP.currentLevel = level.id;
 
         function construct() {
@@ -24,7 +27,25 @@ var rewordgame = (function () {
 
             var $mouseFollower = $('#mouse-follower');
 
-            var $words = $('<div class="reword-words"></div>');
+            var $words = $('<div class="reword-words" role="group" aria-label="Sentence words, in their current order" aria-describedby="rw-kbd-help"></div>');
+            var $live = $('<p class="rw-live" role="status" aria-live="polite"></p>');
+            gameState.snapshot = function () {
+                var $w = $words.find('.reword-word'), bits = '';
+                for (var s = 0; s < $w.length; s++) bits += $w.eq(s).data('index') == level.correct_ordering[s] ? '1' : '0';
+                gameState.rows.push(bits);
+            };
+            gameState.announce = function (msg) {
+                $live.text('');
+                setTimeout(function () { $live.text(msg); }, 30);
+            };
+            function relabel() {
+                var $w = $words.find('.reword-word'), n = $w.length;
+                $w.each(function (k) {
+                    var $e = $(this), t = $e.text();
+                    $e.attr('aria-label', t + ', word ' + (k + 1) + ' of ' + n + ($e.hasClass('reword-word--unmovable') ? ', locked' : ''));
+                });
+            }
+            gameState.relabel = relabel;
             var $hintBtn = $('<button type="button" class="btn btn-warning reword-hint-btn">Hint</button>');
             $hintBtn.on('click', function () {
                 var $wordEls = $words.find('.reword-word');
@@ -34,6 +55,7 @@ var rewordgame = (function () {
                     if (currentIdx !== level.correct_ordering[h] && !level.unmovables[currentIdx]) {
                         $w.addClass('reword-word--hint');
                         gameState.hintsUsed++;
+                        gameState.announce('Hint: ' + $w.text() + ' is in the wrong place');
                         setTimeout(function () {
                             $w.removeClass('reword-word--hint');
                         }, 2000);
@@ -53,7 +75,25 @@ var rewordgame = (function () {
                         reSelf.unmovable = true;
                         unmovableClass = ' reword-word--unmovable'
                     }
-                    var $wordEl = $('<div class="reword-word' + unmovableClass + '" data-index="' + idx + '">' + word + '</div>');
+                    var $wordEl = $('<div class="reword-word' + unmovableClass + '" data-index="' + idx + '" role="button"' +
+                        (level.unmovables[idx] ? ' aria-disabled="true"' : ' tabindex="0"') + '></div>').text(word);
+                    $wordEl.on('keydown', function (evt) {
+                        if (reSelf.unmovable) return;
+                        var k = evt.which, $other = null;
+                        if (k === 37 || k === 38) $other = $wordEl.prev('.reword-word');
+                        else if (k === 39 || k === 40) $other = $wordEl.next('.reword-word');
+                        else return;
+                        evt.preventDefault();
+                        if (!$other.length) { gameState.announce(word + ' is already at the ' + (k === 37 || k === 38 ? 'start' : 'end')); return; }
+                        if (k === 37 || k === 38) $other.before($wordEl); else $other.after($wordEl);
+                        $wordEl.focus();
+                        gameState.swaps++;
+                        relabel();
+                        var pos = $words.find('.reword-word').index($wordEl) + 1;
+                        if (!gameState.endHandler.turnEnd($words.find('.reword-word'))) {
+                            gameState.announce('Moved ' + word + ' to position ' + pos + '. Swaps: ' + gameState.swaps);
+                        }
+                    });
 
                     reSelf.stopDragging = function () {
                         if (draggingStates[idx]) {
@@ -81,6 +121,7 @@ var rewordgame = (function () {
                     });
                     reSelf.swapAnimate = function ($wordEl1, $wordEl2) {
                         animateTransitionFinished = false;
+                        gameState.swaps++;
 
                         $wordEl2.animate({left: -$wordEl1.outerWidth()}, 100);
                         $wordEl1.animate({left: $wordEl2.outerWidth()}, 100, function () {
@@ -89,6 +130,7 @@ var rewordgame = (function () {
                             $wordEl2.css({left: 0});
                             $wordEl1.css({left: 0});
                             animateTransitionFinished = true;
+                            relabel();
                         })
                     };
                     var animateTransitionFinished = true;
@@ -151,10 +193,14 @@ var rewordgame = (function () {
                 $words.append(word.render());
             }
 
-            $html.prepend('<p class="rw-level">Level ' + level.id + ' of ' + fixtures.levels.length + '</p>');
+            $html.prepend('<p class="rw-level">' + (level.daily ? 'Daily sentence #' + level.n : 'Level ' + level.id + ' of ' + fixtures.levels.length) + '</p>');
             $html.append($words);
             $html.append($hintBtn);
+            $html.append('<p id="rw-kbd-help" class="rw-kbd-help">Keyboard: Tab to a word, then use the arrow keys to move it left or right.</p>');
 
+            $html.append($live);
+            relabel();
+            gameState.snapshot();
             gameState.endHandler = new gameState.EndHandler();
             gameState.endHandler.render($html.find('.mm-end-condition'));
             gameState.$html = $html;
@@ -196,12 +242,21 @@ var rewordgame = (function () {
 
             endSelf.turnEnd = function ($words) {
                 for (var i = 0; i < $words.length; i++) {
+                if (gameState.solved) return true;
+                if (gameState.snapshot) gameState.snapshot();
                     var $word = $words.eq(i);
                     if ($word.data('index') != level.correct_ordering[i]) {
                         return false;
                     }
                 }
                 //show done
+                gameState.solved = true;
+                gameState.announce('Solved! ' + gameState.swaps + ' swaps.');
+                if (level.daily) {
+                    thGame('game_completed', {id: 'daily'}, {won: true, hints_used: gameState.hintsUsed, swaps: gameState.swaps});
+                    if (level.onSolved) level.onSolved({swaps: gameState.swaps, hints: gameState.hintsUsed, ms: Date.now() - gameState.t0, rows: gameState.rows});
+                    return true;
+                }
 
                 //gameState.destruct();
                 if (!gameState.thDone) {
@@ -215,6 +270,7 @@ var rewordgame = (function () {
                     APP.doneLevel(level);
                 });
             };
+                return true;
 
             return endSelf;
         };
