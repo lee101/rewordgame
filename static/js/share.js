@@ -1,6 +1,7 @@
 (function () {
     "use strict";
-    var SITE = 'https://rewordgame.v5games.com/';
+    var link = document.querySelector('link[rel=canonical]');
+    var SITE = (link ? new URL(link.href).origin : location.origin) + '/';
     function shareText() {
         var lvl = window.APP && APP.currentLevel;
         return lvl ? 'I reached level ' + lvl + ' in reWord Game. Can you unscramble the sentences?' :
