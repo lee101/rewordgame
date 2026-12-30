@@ -34,3 +34,9 @@ sellerinfo.py
 static/js/templates.js
 
 node_modules
+
+# Host operations are maintained outside public source.
+/monitoring/
+/.monitoring/
+/monitors/
+/monitor/
